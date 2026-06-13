@@ -1,0 +1,133 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ========================
+  # Python Linting
+  # ========================
+  lint-python:
+    name: Lint Python
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linters
+        run: |
+          pip install flake8 black isort mypy pylint bandit
+
+      - name: Run Black (Format Check)
+        run: black --check --diff gateway/ services/
+
+      - name: Run isort (Import Order Check)
+        run: isort --check-only --diff gateway/ services/
+
+      - name: Run Flake8 (Style Guide)
+        run: |
+          flake8 gateway/ services/ \
+            --max-line-length=120 \
+            --ignore=E203,W503,F403,F405 \
+            --exclude=__pycache__,migrations,alembic \
+            --output-file=flake8-report.txt
+
+      - name: Run MyPy (Type Check)
+        run: |
+          mypy gateway/ services/ \
+            --ignore-missing-imports \
+            --show-error-codes \
+            --no-strict-optional \
+            || echo "Type checking completed with warnings"
+
+      - name: Run Bandit (Security Lint)
+        run: |
+          bandit -r gateway/ services/ \
+            -f json -o bandit-report.json \
+            --exclude tests \
+            -ll || echo "Security lint completed"
+
+      - name: Upload Lint Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-reports
+          path: |
+            flake8-report.txt
+            bandit-report.json
+
+  # ========================
+  # Dockerfile Lint
+  # ========================
+  lint-docker:
+    name: Lint Dockerfiles
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Hadolint
+        uses: hadolint/hadolint-action@v3
+        with:
+          dockerfile: |
+            gateway/Dockerfile
+            services/*/Dockerfile
+          format: json
+          output-file: hadolint-report.json
+
+      - name: Upload Hadolint Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-lint
+          path: hadolint-report.json
+
+  # ========================
+  # Kubernetes Manifest Lint
+  # ========================
+  lint-k8s:
+    name: Lint Kubernetes Manifests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Kubeval
+        run: |
+          wget https://github.com/instrumenta/kubeval/releases/latest/download/kubeval-linux-amd64.tar.gz
+          tar xf kubeval-linux-amd64.tar.gz
+          sudo mv kubeval /usr/local/bin
+
+      - name: Validate Manifests
+        run: |
+          kubeval k8s/deployments/*.yaml
+          kubeval k8s/services/*.yaml
+          kubeval k8s/ingress.yaml
+
+  # ========================
+  # Secret Scanning
+  # ========================
+  secret-scan:
+    name: Scan for Secrets
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}

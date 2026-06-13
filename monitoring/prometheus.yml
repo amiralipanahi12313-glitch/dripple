@@ -1,0 +1,202 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'dripple-cluster'
+    environment: 'production'
+
+# ========================
+# Alertmanager
+# ========================
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+# ========================
+# Alert Rules
+# ========================
+rule_files:
+  - 'alerts/*.yml'
+
+# ========================
+# Scrape Configs
+# ========================
+scrape_configs:
+
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ========================
+  # API Gateway
+  # ========================
+  - job_name: 'gateway'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['gateway:8000']
+        labels:
+          service: 'gateway'
+
+  # ========================
+  # User Service
+  # ========================
+  - job_name: 'user-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['user-service:8000']
+        labels:
+          service: 'user-service'
+
+  # ========================
+  # Post Service
+  # ========================
+  - job_name: 'post-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['post-service:8000']
+        labels:
+          service: 'post-service'
+
+  # ========================
+  # Media Service
+  # ========================
+  - job_name: 'media-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['media-service:8000']
+        labels:
+          service: 'media-service'
+
+  # ========================
+  # Comment Service
+  # ========================
+  - job_name: 'comment-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['comment-service:8000']
+        labels:
+          service: 'comment-service'
+
+  # ========================
+  # Follow Service
+  # ========================
+  - job_name: 'follow-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['follow-service:8000']
+        labels:
+          service: 'follow-service'
+
+  # ========================
+  # Notification Service
+  # ========================
+  - job_name: 'notification-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['notification-service:8000']
+        labels:
+          service: 'notification-service'
+
+  # ========================
+  # Chat Service
+  # ========================
+  - job_name: 'chat-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['chat-service:8000']
+        labels:
+          service: 'chat-service'
+
+  # ========================
+  # Recommendation Service
+  # ========================
+  - job_name: 'recommendation-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['recommendation-service:8000']
+        labels:
+          service: 'recommendation-service'
+
+  # ========================
+  # Search Service
+  # ========================
+  - job_name: 'search-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['search-service:8000']
+        labels:
+          service: 'search-service'
+
+  # ========================
+  # Admin Service
+  # ========================
+  - job_name: 'admin-service'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['admin-service:8000']
+        labels:
+          service: 'admin-service'
+
+  # ========================
+  # PostgreSQL
+  # ========================
+  - job_name: 'postgresql'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+        labels:
+          service: 'postgresql'
+
+  # ========================
+  # Redis
+  # ========================
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis-exporter:9121']
+        labels:
+          service: 'redis'
+
+  # ========================
+  # Elasticsearch
+  # ========================
+  - job_name: 'elasticsearch'
+    static_configs:
+      - targets: ['elasticsearch-exporter:9114']
+        labels:
+          service: 'elasticsearch'
+
+  # ========================
+  # RabbitMQ
+  # ========================
+  - job_name: 'rabbitmq'
+    static_configs:
+      - targets: ['rabbitmq:15692']
+        labels:
+          service: 'rabbitmq'
+
+  # ========================
+  # MinIO
+  # ========================
+  - job_name: 'minio'
+    metrics_path: '/minio/v2/metrics/cluster'
+    static_configs:
+      - targets: ['minio:9000']
+        labels:
+          service: 'minio'
+
+  # ========================
+  # Nginx
+  # ========================
+  - job_name: 'nginx'
+    static_configs:
+      - targets: ['nginx-exporter:9113']
+        labels:
+          service: 'nginx'
+
+  # ========================
+  # Node Exporter (system metrics)
+  # ========================
+  - job_name: 'node'
+    static_configs:
+      - targets: ['node-exporter:9100']

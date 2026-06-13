@@ -1,0 +1,221 @@
+name: Test Suite
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  # ========================
+  # Unit Tests (Matrix)
+  # ========================
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - auth-service
+          - user-service
+          - post-service
+          - comment-service
+          - follow-service
+          - media-service
+          - notification-service
+          - chat-service
+          - websocket-service
+          - search-service
+          - recommendation-service
+          - ai-service
+          - analytics-service
+          - admin-service
+          - gateway
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dripple
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: dripple_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+          cache-dependency-path: services/${{ matrix.service }}/requirements.txt
+
+      - name: Install Dependencies
+        run: |
+          if [ -f "services/${{ matrix.service }}/requirements.txt" ]; then
+            pip install -r services/${{ matrix.service }}/requirements.txt
+          fi
+          pip install pytest pytest-asyncio pytest-cov pytest-mock httpx
+
+      - name: Run Unit Tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://dripple:testpass@localhost:5432/dripple_test
+          REDIS_URL: redis://localhost:6379/0
+        run: |
+          pytest services/${{ matrix.service }}/tests/unit/ \
+            -v --tb=short --cov=services/${{ matrix.service }} \
+            --cov-report=xml --cov-report=term \
+            --junitxml=junit-${{ matrix.service }}.xml
+
+      - name: Upload Coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: coverage.xml
+
+      - name: Upload Test Results
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.service }}
+          path: junit-${{ matrix.service }}.xml
+
+  # ========================
+  # Integration Tests
+  # ========================
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: unit-tests
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dripple
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: dripple_test
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:8.12.0
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: false
+        ports:
+          - 9200:9200
+
+      rabbitmq:
+        image: rabbitmq:3-management-alpine
+        ports:
+          - 5672:5672
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Dependencies
+        run: |
+          for service in services/*/; do
+            if [ -f "$service/requirements.txt" ]; then
+              pip install -r "$service/requirements.txt"
+            fi
+          done
+          pip install -r gateway/requirements.txt
+          pip install pytest pytest-asyncio pytest-cov httpx
+
+      - name: Run Integration Tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://dripple:testpass@localhost:5432/dripple_test
+          REDIS_URL: redis://localhost:6379/0
+          ELASTICSEARCH_URL: http://localhost:9200
+          RABBITMQ_URL: amqp://guest:guest@localhost:5672/
+        run: |
+          pytest tests/integration/ -v --tb=long --timeout=120
+
+  # ========================
+  # E2E Tests
+  # ========================
+  e2e-tests:
+    name: End-to-End Tests
+    runs-on: ubuntu-latest
+    needs: integration-tests
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start Services
+        run: docker compose up -d --wait
+
+      - name: Run E2E Tests
+        run: |
+          pip install httpx pytest
+          pytest tests/e2e/ -v --tb=long
+
+      - name: Stop Services
+        run: docker compose down
+
+      - name: Upload E2E Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: tests/e2e/report.html
+
+  # ========================
+  # Coverage Report
+  # ========================
+  coverage-report:
+    name: Coverage Report
+    runs-on: ubuntu-latest
+    needs: unit-tests
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Coverage Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+
+      - name: Merge Coverage Reports
+        run: |
+          pip install coverage
+          coverage combine coverage-*/coverage.xml
+          coverage report --fail-under=80
+          coverage html
+
+      - name: Upload Coverage Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: htmlcov/

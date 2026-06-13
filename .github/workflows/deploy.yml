@@ -1,0 +1,225 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["Build and Push"]
+    types:
+      - completed
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  KUBE_NAMESPACE: dripple
+
+jobs:
+  # ========================
+  # Deploy to Staging
+  # ========================
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'latest'
+
+      - name: Configure Kubeconfig
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBE_CONFIG_STAGING }}" | base64 -d > $HOME/.kube/config
+
+      - name: Deploy to Staging
+        run: |
+          # Apply namespace
+          kubectl apply -f k8s/namespace.yaml
+
+          # Apply configs
+          kubectl apply -f k8s/configmap.yaml
+          kubectl apply -f k8s/secrets.yaml
+
+          # Deploy all services
+          kubectl apply -f k8s/deployments/
+          kubectl apply -f k8s/services/
+          kubectl apply -f k8s/ingress.yaml
+
+          # Wait for rollout
+          for deployment in $(kubectl get deployment -n $KUBE_NAMESPACE -o name); do
+            kubectl rollout status $deployment -n $KUBE_NAMESPACE --timeout=300s
+          done
+
+      - name: Verify Staging
+        run: |
+          kubectl get pods -n $KUBE_NAMESPACE -o wide
+          kubectl get services -n $KUBE_NAMESPACE
+
+  # ========================
+  # Smoke Tests
+  # ========================
+  smoke-tests:
+    name: Smoke Tests
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+
+    steps:
+      - name: Health Check
+        run: |
+          # Wait for services to be ready
+          sleep 30
+
+          # Check gateway
+          curl -f https://staging-api.dripple.com/health || exit 1
+
+          # Check auth service
+          curl -f https://staging-api.dripple.com/auth/health || exit 1
+
+          echo "Smoke tests passed"
+
+      - name: Run API Tests
+        run: |
+          pip install httpx pytest
+          pytest tests/smoke/ -v --base-url https://staging-api.dripple.com
+
+  # ========================
+  # Deploy to Production
+  # ========================
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: smoke-tests
+    environment: production
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure Kubeconfig
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBE_CONFIG_PRODUCTION }}" | base64 -d > $HOME/.kube/config
+
+      - name: Deploy to Production (Canary)
+        run: |
+          # Apply configs
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/configmap.yaml
+          kubectl apply -f k8s/secrets.yaml
+
+          # Canary deployment (10% traffic)
+          for deployment in gateway post-service chat-service; do
+            kubectl set image deployment/$deployment \
+              *=${REGISTRY}/${{ github.repository }}/${deployment}:sha-${GITHUB_SHA} \
+              -n $KUBE_NAMESPACE
+          done
+
+          # Wait for canary pods
+          kubectl rollout status deployment/gateway -n $KUBE_NAMESPACE --timeout=300s
+
+      - name: Monitor Canary (5 minutes)
+        run: |
+          sleep 300
+          # Check error rate
+          ERROR_RATE=$(curl -s https://api.dripple.com/metrics/error-rate)
+          if [ "$ERROR_RATE" -gt 5 ]; then
+            echo "Error rate too high: $ERROR_RATE%"
+            exit 1
+          fi
+
+      - name: Full Production Deploy
+        run: |
+          # Deploy all services
+          for deployment in $(kubectl get deployment -n $KUBE_NAMESPACE -o name | grep -v gateway); do
+            service_name=$(echo $deployment | cut -d'/' -f2)
+            kubectl set image $deployment \
+              *=${REGISTRY}/${{ github.repository }}/${service_name}:sha-${GITHUB_SHA} \
+              -n $KUBE_NAMESPACE
+            kubectl rollout status $deployment -n $KUBE_NAMESPACE --timeout=300s
+          done
+
+      - name: Verify Production
+        run: |
+          kubectl get pods -n $KUBE_NAMESPACE -o wide
+
+  # ========================
+  # Rollback (if needed)
+  # ========================
+  rollback:
+    name: Rollback
+    runs-on: ubuntu-latest
+    needs: deploy-production
+    if: failure()
+
+    steps:
+      - name: Rollback All Services
+        run: |
+          echo "Rolling back deployment..."
+          kubectl rollout undo deployment -n $KUBE_NAMESPACE --all
+
+  # ========================
+  # Notification
+  # ========================
+  notify:
+    name: Notify
+    runs-on: ubuntu-latest
+    needs: [deploy-production, rollback]
+    if: always()
+
+    steps:
+      - name: Determine Status
+        id: status
+        run: |
+          if [ "${{ needs.deploy-production.result }}" = "success" ]; then
+            echo "emoji=✅" >> $GITHUB_OUTPUT
+            echo "status=SUCCESS" >> $GITHUB_OUTPUT
+          else
+            echo "emoji=❌" >> $GITHUB_OUTPUT
+            echo "status=FAILED" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Slack Notification
+        uses: slackapi/slack-github-action@v2.0.0
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK }}
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "text": "${{ steps.status.outputs.emoji }} Dripple Deployment ${{ steps.status.outputs.status }}",
+              "blocks": [
+                {
+                  "type": "header",
+                  "text": {
+                    "type": "plain_text",
+                    "text": "${{ steps.status.outputs.emoji }} Dripple Deployment"
+                  }
+                },
+                {
+                  "type": "section",
+                  "fields": [
+                    {"type": "mrkdwn", "text": "*Status:*\n${{ steps.status.outputs.status }}"},
+                    {"type": "mrkdwn", "text": "*Commit:*\n${{ github.sha }}"},
+                    {"type": "mrkdwn", "text": "*Author:*\n${{ github.actor }}"},
+                    {"type": "mrkdwn", "text": "*Branch:*\n${{ github.ref_name }}"}
+                  ]
+                }
+              ]
+            }
+
+      - name: Discord Notification
+        uses: sarisia/actions-status-discord@v1
+        with:
+          webhook: ${{ secrets.DISCORD_WEBHOOK }}
+          title: "Dripple Deployment"
+          description: |
+            **Status:** ${{ steps.status.outputs.status }}
+            **Commit:** ${{ github.sha }}
+            **Author:** ${{ github.actor }}
+          color: ${{ needs.deploy-production.result == 'success' && '00FF00' || 'FF0000' }}

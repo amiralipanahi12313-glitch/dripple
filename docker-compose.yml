@@ -1,0 +1,239 @@
+version: '3.9'
+
+services:
+  # ========================
+  # PostgreSQL
+  # ========================
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dripple
+      POSTGRES_PASSWORD: dripple_secret
+      POSTGRES_DB: dripple
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dripple"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ========================
+  # Redis
+  # ========================
+  redis:
+    image: redis:7-alpine
+    command: redis-server --requirepass dripple_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ========================
+  # Elasticsearch
+  # ========================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.12.0
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+
+  # ========================
+  # MinIO (S3 Compatible)
+  # ========================
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: dripple_admin
+      MINIO_ROOT_PASSWORD: dripple_minio_secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  # ========================
+  # RabbitMQ
+  # ========================
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: dripple
+      RABBITMQ_DEFAULT_PASS: dripple_rabbit
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ========================
+  # API Gateway (FastAPI)
+  # ========================
+  gateway:
+    build: ./gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+      - REDIS_URL=redis://:dripple_redis@redis:6379/0
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - RABBITMQ_URL=amqp://dripple:dripple_rabbit@rabbitmq:5672/
+      - MINIO_ENDPOINT=minio:9000
+      - JWT_SECRET=dripple_jwt_secret_key_change_me
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # ========================
+  # User Service
+  # ========================
+  user-service:
+    build: ./services/user-service
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+      - REDIS_URL=redis://:dripple_redis@redis:6379/0
+    depends_on:
+      - postgres
+      - redis
+
+  # ========================
+  # Post Service
+  # ========================
+  post-service:
+    build: ./services/post-service
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+      - REDIS_URL=redis://:dripple_redis@redis:6379/0
+      - RABBITMQ_URL=amqp://dripple:dripple_rabbit@rabbitmq:5672/
+    depends_on:
+      - postgres
+      - redis
+      - rabbitmq
+
+  # ========================
+  # Media Service
+  # ========================
+  media-service:
+    build: ./services/media-service
+    environment:
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=dripple_admin
+      - MINIO_SECRET_KEY=dripple_minio_secret
+    depends_on:
+      - minio
+
+  # ========================
+  # Comment Service
+  # ========================
+  comment-service:
+    build: ./services/comment-service
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+    depends_on:
+      - postgres
+
+  # ========================
+  # Notification Service
+  # ========================
+  notification-service:
+    build: ./services/notification-service
+    environment:
+      - RABBITMQ_URL=amqp://dripple:dripple_rabbit@rabbitmq:5672/
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+    depends_on:
+      - rabbitmq
+      - postgres
+
+  # ========================
+  # Search Service
+  # ========================
+  search-service:
+    build: ./services/search-service
+    environment:
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+    depends_on:
+      - elasticsearch
+
+  # ========================
+  # Chat Service (WebSocket)
+  # ========================
+  chat-service:
+    build: ./services/chat-service
+    ports:
+      - "8001:8001"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+      - REDIS_URL=redis://:dripple_redis@redis:6379/0
+      - RABBITMQ_URL=amqp://dripple:dripple_rabbit@rabbitmq:5672/
+    depends_on:
+      - postgres
+      - redis
+      - rabbitmq
+
+  # ========================
+  # AI / Recommendation Service
+  # ========================
+  recommendation-service:
+    build: ./services/recommendation-service
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://dripple:dripple_secret@postgres:5432/dripple
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+    depends_on:
+      - postgres
+      - elasticsearch
+
+  # ========================
+  # Nginx
+  # ========================
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - gateway
+
+  # ========================
+  # Monitoring
+  # ========================
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=dripple_admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+volumes:
+  postgres_data:
+  es_data:
+  minio_data:
+  grafana_data:

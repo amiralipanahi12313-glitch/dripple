@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dripple-config
+  namespace: dripple
+data:
+  # Database
+  DATABASE_URL: "postgresql+asyncpg://dripple:dripple_secret@postgres-service:5432/dripple"
+  REDIS_URL: "redis://:dripple_redis@redis-service:6379/0"
+  ELASTICSEARCH_URL: "http://elasticsearch-service:9200"
+  RABBITMQ_URL: "amqp://dripple:dripple_rabbit@rabbitmq-service:5672/"
+  MINIO_ENDPOINT: "minio-service:9000"
+
+  # JWT
+  JWT_SECRET: "production-jwt-secret-change-me"
+  JWT_ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE: "15"
+  REFRESH_TOKEN_EXPIRE: "30"
+
+  # MinIO
+  MINIO_ACCESS_KEY: "dripple_admin"
+  MINIO_BUCKET: "dripple-media"
+
+  # Services
+  USER_SERVICE_URL: "http://user-service:8000"
+  POST_SERVICE_URL: "http://post-service:8000"
+  MEDIA_SERVICE_URL: "http://media-service:8000"
+  COMMENT_SERVICE_URL: "http://comment-service:8000"
+  FOLLOW_SERVICE_URL: "http://follow-service:8000"
+  NOTIFICATION_SERVICE_URL: "http://notification-service:8000"
+  CHAT_SERVICE_URL: "http://chat-service:8001"
+  SEARCH_SERVICE_URL: "http://search-service:8000"
+  RECOMMENDATION_SERVICE_URL: "http://recommendation-service:8000"
+  AI_SERVICE_URL: "http://ai-service:8000"
+  ANALYTICS_SERVICE_URL: "http://analytics-service:8000"
+
+  # Rate Limiting
+  RATE_LIMIT_PER_MINUTE: "100"
+
+  # Logging
+  LOG_LEVEL: "INFO"

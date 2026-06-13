@@ -1,0 +1,284 @@
+openapi: 3.1.0
+info:
+  title: Dripple API
+  version: 3.0.0
+  description: Enterprise-grade social media platform API
+  contact:
+    name: Dripple Team
+    email: api@dripple.com
+
+servers:
+  - url: https://api.dripple.com/v3
+    description: Production
+  - url: https://staging-api.dripple.com/v3
+    description: Staging
+
+tags:
+  - name: Auth
+    description: Authentication endpoints
+  - name: Posts
+    description: Post management
+  - name: Users
+    description: User profiles
+  - name: Feed
+    description: Personalized feed
+  - name: Search
+    description: Elasticsearch search
+
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, email, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  refresh_token:
+                    type: string
+                  token_type:
+                    type: string
+                  expires_in:
+                    type: integer
+                  user_id:
+                    type: integer
+                  username:
+                    type: string
+        '409':
+          description: User already exists
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  refresh_token:
+                    type: string
+                  token_type:
+                    type: string
+                  expires_in:
+                    type: integer
+        '401':
+          description: Invalid credentials
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        '200':
+          description: Tokens refreshed
+        '401':
+          description: Invalid refresh token
+
+  /auth/2fa/enable:
+    post:
+      tags: [Auth]
+      summary: Enable Two-Factor Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:
+                  type: integer
+      responses:
+        '200':
+          description: 2FA enabled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                  qr_code:
+                    type: string
+                  uri:
+                    type: string
+
+  /auth/2fa/verify:
+    post:
+      tags: [Auth]
+      summary: Verify 2FA code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, code]
+              properties:
+                user_id:
+                  type: integer
+                code:
+                  type: string
+                  minLength: 6
+                  maxLength: 6
+
+  /posts:
+    get:
+      tags: [Posts]
+      summary: Get feed posts
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          schema:
+            type: integer
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Posts retrieved
+    post:
+      tags: [Posts]
+      summary: Create post
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:
+                  type: integer
+                caption:
+                  type: string
+                  maxLength: 2200
+                media_urls:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 10
+                post_type:
+                  type: string
+                  enum: [regular, story, reel, audio]
+      responses:
+        '201':
+          description: Post created
+
+  /posts/{post_id}:
+    get:
+      tags: [Posts]
+      summary: Get post by ID
+      parameters:
+        - name: post_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Post retrieved
+        '404':
+          description: Post not found
+
+  /posts/{post_id}/like:
+    post:
+      tags: [Posts]
+      summary: Toggle like on post
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: post_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Like toggled
+
+  /users/{user_id}:
+    get:
+      tags: [Users]
+      summary: Get user profile
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: User profile retrieved
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
